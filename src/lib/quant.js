@@ -62,6 +62,106 @@ export function calcRsi(closes, period = 14) {
 }
 
 /**
+ * 簡單移動平均（台股習慣：5 / 10 / 20 / 60 日均線）
+ * offset = 1 時取「前一根 K 線」的均線，用來判斷均線方向。
+ */
+export function calcSma(values, period, offset = 0) {
+  if (!Array.isArray(values) || period <= 0) return null;
+  const end = values.length - offset;
+  if (end < period) return null;
+  let sum = 0;
+  for (let i = end - period; i < end; i++) sum += values[i];
+  return sum / period;
+}
+
+/**
+ * KD 隨機指標（台灣常用算法，預設 9,3,3）
+ * RSV = (收盤 − N 日最低) ÷ (N 日最高 − N 日最低) × 100
+ * K = (1 − 1/kSmooth) × 前一天 K + (1/kSmooth) × RSV，初值 50
+ * D = (1 − 1/dSmooth) × 前一天 D + (1/dSmooth) × K，初值 50
+ * 回傳最後兩根的 K、D，方便判斷交叉。
+ */
+export function calcKd(bars, period = 9, kSmooth = 3, dSmooth = 3) {
+  if (!Array.isArray(bars) || bars.length < period + 1) return null;
+  let k = 50;
+  let d = 50;
+  let prevK = null;
+  let prevD = null;
+  for (let i = period - 1; i < bars.length; i++) {
+    let hh = -Infinity;
+    let ll = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (bars[j].high > hh) hh = bars[j].high;
+      if (bars[j].low < ll) ll = bars[j].low;
+    }
+    const rsv = hh === ll ? 50 : ((bars[i].close - ll) / (hh - ll)) * 100;
+    prevK = k;
+    prevD = d;
+    k = (1 - 1 / kSmooth) * k + rsv / kSmooth;
+    d = (1 - 1 / dSmooth) * d + k / dSmooth;
+  }
+  const r = (v) => Number(v.toFixed(2));
+  return { k: r(k), d: r(d), prevK: r(prevK), prevD: r(prevD) };
+}
+
+/**
+ * 台股均線與 KD 摘要：數值加上已判斷好的中文結論，讓 AI 直接引用，不必自己推。
+ */
+export function computeTwSignals(bars) {
+  const closes = bars.map((b) => b.close);
+  const lastClose = closes[closes.length - 1];
+  const ma = {};
+  for (const n of [5, 10, 20, 60]) {
+    const now = calcSma(closes, n);
+    const prev = calcSma(closes, n, 1);
+    ma[`ma${n}`] = now != null ? roundPrice(now) : null;
+    ma[`ma${n}Trend`] = now != null && prev != null ? (now > prev ? '上彎' : now < prev ? '下彎' : '走平') : null;
+  }
+
+  const kd = calcKd(bars, 9, 3, 3);
+  const notes = [];
+  // 只有日線圖才叫週線／月線／季線；其他時框只說「N 根均線」，避免把 60 分鐘線說成季線
+  let minGap = Infinity;
+  for (let i = 1; i < bars.length; i++) {
+    const g = bars[i].time - bars[i - 1].time;
+    if (g > 0 && g < minGap) minGap = g;
+  }
+  const isDaily = minGap >= 72000 && minGap <= 100000;
+  const names = isDaily
+    ? { 5: '5 日均線（週線）', 20: '20 日均線（月線）', 60: '60 日均線（季線）' }
+    : { 5: '5 根均線', 20: '20 根均線', 60: '60 根均線' };
+  for (const n of [5, 20, 60]) {
+    const v = ma[`ma${n}`];
+    if (v == null) continue;
+    const trend = ma[`ma${n}Trend`];
+    notes.push(`收盤${lastClose >= v ? '站上' : '跌破'} ${names[n]}${trend ? `，均線${trend}` : ''}`);
+  }
+  if (ma.ma5 != null && ma.ma10 != null && ma.ma20 != null && ma.ma60 != null) {
+    if (ma.ma5 > ma.ma10 && ma.ma10 > ma.ma20 && ma.ma20 > ma.ma60) notes.push('均線多頭排列（短在上、長在下）');
+    else if (ma.ma5 < ma.ma10 && ma.ma10 < ma.ma20 && ma.ma20 < ma.ma60) notes.push('均線空頭排列（短在下、長在上）');
+    else notes.push('均線糾結，方向不明');
+  }
+
+  let kdCross = null;
+  let kdZone = null;
+  if (kd) {
+    if (kd.prevK <= kd.prevD && kd.k > kd.d) kdCross = '黃金交叉';
+    else if (kd.prevK >= kd.prevD && kd.k < kd.d) kdCross = '死亡交叉';
+    if (kd.k >= 80) kdZone = '高檔（80 以上，漲多了）';
+    else if (kd.k <= 20) kdZone = '低檔（20 以下，跌深了）';
+    else kdZone = '中間區';
+    notes.push(`KD 在${kdZone}${kdCross ? `，剛出現${kdCross}` : ''}`);
+  }
+
+  return {
+    ...ma,
+    kd: kd ? { k: kd.k, d: kd.d, cross: kdCross, zone: kdZone } : null,
+    isDailyChart: isDaily,
+    summary: notes,
+  };
+}
+
+/**
  * 尋找波段轉折高低點 (Fractal Pivot Highs / Lows)
  */
 export function findSwingPivots(bars, left = 3, right = 3) {
@@ -200,6 +300,7 @@ export function computeKeyLevels(bars) {
       ema200: ema200 != null ? roundPrice(ema200) : null,
       rsi14,
     },
+    twIndicators: computeTwSignals(bars),
     nearestSupports: supports,
     nearestResistances: resistances,
     recentSwingRange: {
