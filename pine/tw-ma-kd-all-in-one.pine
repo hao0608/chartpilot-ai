@@ -1,0 +1,73 @@
+//@version=6
+// 台股均線 + KD 合併指標（只佔 1 個指標位，適合 TradingView 免費版）
+// - 主圖：5 / 10 / 20 / 60 日均線（週線、雙週線、月線、季線）
+// - 主圖：爆量標記（成交量大於均量的倍數時標「量」，紅漲綠跌）
+// - 副圖：KD(9,3,3)，台灣算法，80 / 20 線，黃金交叉紅點、死亡交叉綠點
+// 免費版的第 2 個指標位可以留給內建的「成交量」。
+indicator("台股均線 KD 合併", shorttitle = "均線KD", overlay = false, max_labels_count = 100)
+
+// ── 參數 ──
+grpMa  = "均線"
+len1   = input.int(5,  "均線 1（週線）",   minval = 1, group = grpMa)
+len2   = input.int(10, "均線 2（雙週線）", minval = 1, group = grpMa)
+len3   = input.int(20, "均線 3（月線）",   minval = 1, group = grpMa)
+len4   = input.int(60, "均線 4（季線）",   minval = 1, group = grpMa)
+showMa = input.bool(true, "主圖顯示均線", group = grpMa)
+
+grpKd   = "KD"
+kdLen   = input.int(9, "KD 天數", minval = 1, group = grpKd)
+kSmooth = input.int(3, "K 平滑",  minval = 1, group = grpKd)
+dSmooth = input.int(3, "D 平滑",  minval = 1, group = grpKd)
+upper   = input.int(80, "高檔線", group = grpKd)
+lower   = input.int(20, "低檔線", group = grpKd)
+
+grpVol  = "成交量"
+volLen  = input.int(20, "均量天數", minval = 1, group = grpVol)
+volMult = input.float(1.5, "爆量倍數", minval = 1.0, step = 0.1, group = grpVol)
+showVol = input.bool(true, "主圖標示爆量", group = grpVol)
+
+// 台股紅漲綠跌
+upColor   = color.new(#E53935, 0)
+downColor = color.new(#2E7D32, 0)
+
+// ── 主圖：均線 ──
+ma1 = ta.sma(close, len1)
+ma2 = ta.sma(close, len2)
+ma3 = ta.sma(close, len3)
+ma4 = ta.sma(close, len4)
+plot(showMa ? ma1 : na, "週線",   color = color.new(#F59E0B, 0), linewidth = 1, force_overlay = true)
+plot(showMa ? ma2 : na, "雙週線", color = color.new(#2962FF, 0), linewidth = 1, force_overlay = true)
+plot(showMa ? ma3 : na, "月線",   color = color.new(#9C27B0, 0), linewidth = 2, force_overlay = true)
+plot(showMa ? ma4 : na, "季線",   color = color.new(#00897B, 0), linewidth = 2, force_overlay = true)
+
+// ── 主圖：爆量 ──
+volMa   = ta.sma(volume, volLen)
+isSpike = showVol and not na(volMa) and volume > volMa * volMult
+plotshape(isSpike and close >= open, "爆量上漲", shape.triangleup,   location.belowbar, upColor,   text = "量", textcolor = upColor,   size = size.tiny, force_overlay = true)
+plotshape(isSpike and close <  open, "爆量下跌", shape.triangledown, location.abovebar, downColor, text = "量", textcolor = downColor, size = size.tiny, force_overlay = true)
+
+// ── 副圖：KD（台灣算法，初值 50）──
+hh  = ta.highest(high, kdLen)
+ll  = ta.lowest(low, kdLen)
+rsv = na(hh) or na(ll) ? na : hh == ll ? 50.0 : (close - ll) / (hh - ll) * 100.0
+
+var float k = 50.0
+var float d = 50.0
+if not na(rsv)
+    k := (1.0 - 1.0 / kSmooth) * k + rsv / kSmooth
+    d := (1.0 - 1.0 / dSmooth) * d + k / dSmooth
+
+kPlot = na(rsv) ? na : k
+dPlot = na(rsv) ? na : d
+plot(kPlot, "K", color = color.new(#2962FF, 0), linewidth = 2)
+plot(dPlot, "D", color = color.new(#F59E0B, 0), linewidth = 2)
+hline(upper, "高檔", color = color.new(color.gray, 40), linestyle = hline.style_dashed)
+hline(lower, "低檔", color = color.new(color.gray, 40), linestyle = hline.style_dashed)
+
+golden = ta.crossover(kPlot, dPlot)
+death  = ta.crossunder(kPlot, dPlot)
+plotshape(golden ? kPlot : na, "黃金交叉", shape.circle, location.absolute, upColor,   size = size.tiny)
+plotshape(death  ? kPlot : na, "死亡交叉", shape.circle, location.absolute, downColor, size = size.tiny)
+
+alertcondition(golden, "KD 黃金交叉", "KD 黃金交叉")
+alertcondition(death,  "KD 死亡交叉", "KD 死亡交叉")
