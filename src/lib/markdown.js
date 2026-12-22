@@ -48,6 +48,11 @@ function renderInline(text) {
     /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
     (_, label, url) => `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
   );
+  // 圖表商品連結：[台積電](tv:TWSE:2330) → 點了切換圖表（只接受「交易所:代號」格式）
+  html = html.replace(
+    /\[([^\]\n]+)\]\(tv:([A-Z]{2,10}:[A-Z0-9._]{1,15})\)/g,
+    (_, label, sym) => `<a href="#" class="cp-sym-link" data-tv-symbol="${sym}" title="切換到 ${sym}">${label}</a>`
+  );
   html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
   html = html.replace(/(^|[^*])\*(?!\s)([^*\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
   return html;

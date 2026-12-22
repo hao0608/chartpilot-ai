@@ -3,12 +3,14 @@
  */
 
 import { computeKeyLevels, computeSmcStructure } from './quant.js';
+import { scanStrongSectors } from './sectors.js';
 
 export const TOOL_LABELS_ZH = {
   get_symbol_interval: '讀取當前商品與時框',
   get_ohlcv_bars: '讀取圖表 K 線數據',
   compute_levels: '計算關鍵支撐壓力與技術指標',
   compute_smc: '分析 SMC 市場結構與 FVG 缺口',
+  scan_strong_sectors: '掃描台股強勢族群',
   get_visible_range: '讀取畫面可視範圍',
   get_all_study_values: '讀取圖表指標數值',
   get_studies: '列出圖表技術指標',
@@ -62,6 +64,20 @@ export const COPILOT_TOOLS = [
         count: {
           type: 'integer',
           description: '要納入計算的近期 K 線數量（預設 200，範圍 50～500）。',
+        },
+      },
+    },
+  },
+  {
+    name: 'scan_strong_sectors',
+    description:
+      '掃描台股上市股票的強勢族群（證交所產業分類），不需要切換圖表。回傳前幾名族群的 5 日／20 日漲幅、成交金額放大倍數、站上月線家數比例，以及每個族群 2～3 檔有量的領頭股（含 TWSE: 商品代號）。使用者問「哪些族群強」「最近什麼類股在漲」「強勢股」時呼叫。第一次使用要下載約一個月資料，需要 1～2 分鐘；之後每天只補一天。只含上市，不含上櫃。',
+    parameters: {
+      type: 'object',
+      properties: {
+        top: {
+          type: 'integer',
+          description: '要回傳幾個強勢族群（預設 3，最多 8）。',
         },
       },
     },
@@ -498,6 +514,15 @@ export function createTurnToolExecutor({ execOnChart, confirmDestructive, onRequ
       }
       const computed = computeKeyLevels(barRes.result.bars);
       return { status: computed.error ? 'error' : 'ok', result: computed };
+    }
+
+    if (name === 'scan_strong_sectors') {
+      try {
+        const computed = await scanStrongSectors({ topN: Number(args.top) || 3 });
+        return { status: computed.error ? 'error' : 'ok', result: computed };
+      } catch (err) {
+        return { status: 'error', result: { error: err?.message || String(err) } };
+      }
     }
 
     if (name === 'compute_smc') {

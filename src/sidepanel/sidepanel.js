@@ -2724,6 +2724,19 @@ function bindEvents() {
 
   // 訊息區委派點擊：存成範本、複製整則訊息、重新生成、複製程式碼、載入至編輯器、展開／收合執行細節
   el.messages.addEventListener('click', async (e) => {
+    const symLink = e.target.closest('[data-tv-symbol]');
+    if (symLink) {
+      e.preventDefault();
+      const symbol = symLink.getAttribute('data-tv-symbol');
+      const res = await execOnChart('change_symbol', { symbol });
+      if (res.status === 'error') {
+        showDrawToast(`切換失敗：${res.result?.error || symbol}`, 'warn');
+      } else {
+        showDrawToast(`已切換到 ${symLink.textContent}`, 'ok');
+        void refreshChartContext();
+      }
+      return;
+    }
     const saveMsgTplBtn = e.target.closest('[data-save-msg-tpl]');
     if (saveMsgTplBtn) {
       const id = saveMsgTplBtn.getAttribute('data-save-msg-tpl');
